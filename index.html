@@ -210,6 +210,11 @@ main[hidden]{display:none}
 .seg{max-width:100%;overflow-x:auto;flex-wrap:nowrap}
 @media (max-width:520px){.seg{display:flex;flex-wrap:wrap;width:100%}.seg button{flex:1 1 45%}}
 @media (prefers-reduced-motion: reduce){*{transition:none!important}}
+
+.lang-switch{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--paper);flex:none}
+.lang-switch button{border:0;background:transparent;padding:6px 9px;font:600 11px var(--f-ui);cursor:pointer;color:var(--muted)}
+.lang-switch button[aria-pressed="true"]{background:var(--navy);color:#fff}
+.lang-notice{margin:10px 0;padding:9px 12px;border:1px solid var(--warn-line);border-radius:7px;background:var(--warn-bg);color:var(--warn-fg);font-size:12px;line-height:1.5}
 </style>
 
 <header class="top">
@@ -224,6 +229,11 @@ main[hidden]{display:none}
     <ul class="results" id="results" hidden></ul>
   </div>
   <div class="chips" id="chips" aria-label="Lọc theo bài"><span class="lbl">Hiện</span></div>
+  <div class="lang-switch" role="group" aria-label="Language">
+    <button type="button" id="lang-vi" aria-pressed="true">VI</button>
+    <button type="button" id="lang-en" aria-pressed="false">EN</button>
+  </div>
+  <div class="lang-notice" id="lang-notice" hidden></div>
   <div class="tools">
     <button class="btn" id="expandAll" type="button">Mở tất cả</button>
     <button class="btn" id="collapseAll" type="button">Thu gọn</button>
@@ -1850,5 +1860,384 @@ SR.querySelectorAll('nav.tabs a')[0].setAttribute('aria-current','page');
 })();
 </script>
 
+
+<script>
+/*
+ * VI <-> EN automatic translation layer for Nursing Law Learning Resource.
+ * Translates rendered text only; never changes href/src/data-* or application data.
+ * Provider: Google Translate public web endpoint (unofficial; internet required).
+ * Cache: localStorage, scoped by this script version.
+ */
+(function () {
+  'use strict';
+  if (window.__nursingLawLanguageLayer) return;
+  window.__nursingLawLanguageLayer = true;
+
+  // Make the standalone file usable when added to the original HTML as well.
+  // If the bilingual controls are not already present, create them automatically.
+  if (!document.getElementById('lang-vi') || !document.getElementById('lang-en')) {
+    const host = document.querySelector('.top') || document.querySelector('header') || document.body;
+    const wrap = document.createElement('div');
+    wrap.className = 'lang-switch';
+    wrap.setAttribute('role', 'group');
+    wrap.setAttribute('aria-label', 'Language');
+    const vi = document.createElement('button'); vi.type = 'button'; vi.id = 'lang-vi'; vi.textContent = 'VI';
+    const en = document.createElement('button'); en.type = 'button'; en.id = 'lang-en'; en.textContent = 'EN';
+    wrap.append(vi, en);
+    host.append(wrap);
+  }
+  if (!document.getElementById('lang-notice')) {
+    const notice = document.createElement('div');
+    notice.id = 'lang-notice'; notice.className = 'lang-notice'; notice.hidden = true;
+    (document.querySelector('.top') || document.querySelector('header') || document.body).append(notice);
+  }
+  if (!document.getElementById('nursing-law-language-style')) {
+    const style = document.createElement('style');
+    style.id = 'nursing-law-language-style';
+    style.textContent = '.lang-switch{display:inline-flex;border:1px solid #ccd4df;border-radius:8px;overflow:hidden;background:#f5f7fa}.lang-switch button{border:0;background:transparent;padding:6px 10px;font:600 12px system-ui;cursor:pointer;color:#526173}.lang-switch button[aria-pressed="true"]{background:#1d4e89;color:#fff}.lang-notice{margin:8px 0;padding:8px 11px;border:1px solid #e8b45a;border-radius:7px;background:#fff4e0;color:#6b4600;font:12px/1.5 system-ui;flex-basis:100%}';
+    document.head.append(style);
+  }
+
+  const VERSION = 'v2';
+  const CACHE_KEY = 'nursing-law-vi-en-cache-' + VERSION;
+  const LANG_KEY = 'nursing-law-language';
+  const ENDPOINT = 'https://translate.googleapis.com/translate_a/single';
+  const SEP = '\nZXQ_TRANSLATION_SEGMENT_';
+  const SUF = '_ENDZXQ\n';
+  const MAX_BATCH = 1500;
+  const CONCURRENCY = 3;
+  const ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
+  const SKIP = 'script,style,noscript,code,pre,textarea,.lang-switch,#lang-notice';
+
+  const manual = new Map([
+    ['Học liệu pháp luật điều dưỡng','Nursing Law Learning Resource'],
+    ['Chế độ xem','View mode'],['Theo chủ đề','By topic'],['Theo văn bản','By legal document'],
+    ['Theo bài giảng','By lecture'],['Tra cứu thuốc','Drug reference'],['Ôn thi','Revision'],
+    ['Tìm trong bản đồ','Search the mind map'],['Lọc theo bài','Filter by lesson'],['Hiện','Show'],
+    ['Mở tất cả','Expand all'],['Thu gọn','Collapse all'],['Vừa màn hình','Fit to screen'],
+    ['Ôn thi bằng thẻ','Flashcard revision'],['Chọn bài','Select lesson'],['Xáo trộn','Shuffle'],
+    ['Chỉ câu chưa thuộc','Only unmastered questions'],['Xóa đánh dấu','Clear progress'],
+    ['Trước','Previous'],['Sau →','Next →'],['Xem lại câu hỏi','Show question'],['Xem đáp án','Show answer'],
+    ['Ôn lại','Review again'],['Đã thuộc','Mastered'],['Câu hỏi','Question'],['Đáp án','Answer'],
+    ['Giải thích','Explanation'],['Căn cứ','Legal basis'],['Nguyên văn','Original text'],
+    ['Văn bản gốc','Source documents'],['Chủ đề','Topic'],['Nội dung','Content'],['Liên quan','Related'],
+    ['Căn cứ pháp lý','Legal basis'],['Giải thích của giảng viên','Lecturer’s explanation'],
+    ['Nhánh con','Sub-branches'],['Tình huống trong bài giảng','Lecture scenarios'],
+    ['Câu hỏi thảo luận','Discussion questions'],['Kết quả','Results'],['Làm lại','Try again'],
+    ['Câu tiếp','Next question'],['Đúng:','Correct:'],['Đúng.','Correct.'],['Chưa đúng.','Not quite.']
+  ]);
+
+  let lang = 'vi';
+  let cache = Object.create(null);
+  try { cache = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}') || Object.create(null); } catch (_) {}
+  const textOriginals = new Map();
+  const attrOriginals = new Map();
+  const pending = new Map();
+  const observers = new WeakSet();
+  const queue = [];
+  let active = 0, scheduled = false, translatedCount = 0, failedCount = 0;
+
+  const $ = id => document.getElementById(id);
+  const status = $('lang-notice');
+  const hasVietnamese = s => /[ăâđêôơưáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]/i.test(s);
+  const isSkippable = node => {
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    return !!(el && (el.closest(SKIP) || el.closest('[contenteditable="true"]')));
+  };
+  function setStatus(message, show = true) {
+    if (!status) return;
+    status.textContent = message;
+    status.hidden = !show;
+  }
+  function persistCache() {
+    try {
+      // Keep storage bounded; most recently inserted translations are retained.
+      const entries = Object.entries(cache);
+      if (entries.length > 5000) cache = Object.fromEntries(entries.slice(-4000));
+      localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+    } catch (_) {}
+  }
+  function splitWhitespace(raw) {
+    const m = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
+    return { lead: m ? m[1] : '', core: m ? m[2] : raw, tail: m ? m[3] : '' };
+  }
+  function addText(node) {
+    if (!node || node.nodeType !== 3 || isSkippable(node)) return;
+    const raw = node.nodeValue;
+    if (!raw || !raw.trim()) return;
+    if (!textOriginals.has(node)) textOriginals.set(node, raw);
+    const original = textOriginals.get(node);
+    const core = splitWhitespace(original).core;
+    if (!core || (!hasVietnamese(core) && !manual.has(core))) return;
+    enqueue({ kind: 'text', node, original, core });
+  }
+  function addAttributes(el) {
+    if (!el || el.nodeType !== 1 || el.closest(SKIP)) return;
+    for (const name of ATTRS) {
+      if (!el.hasAttribute(name)) continue;
+      const key = name;
+      let originals = attrOriginals.get(el);
+      if (!originals) { originals = Object.create(null); attrOriginals.set(el, originals); }
+      if (!(key in originals)) originals[key] = el.getAttribute(name);
+      const original = originals[key];
+      if (original && (hasVietnamese(original) || manual.has(original.trim()))) {
+        enqueue({ kind: 'attr', el, name, original, core: original.trim() });
+      }
+    }
+  }
+  function pendingToken(target) { return target.kind === 'text' ? 'text' : 'attr:' + target.name; }
+  function isPending(target) {
+    const id = target.kind === 'text' ? target.node : target.el;
+    return !!pending.get(id)?.has(pendingToken(target));
+  }
+  function markPending(target) {
+    const id = target.kind === 'text' ? target.node : target.el;
+    let set = pending.get(id);
+    if (!set) { set = new Set(); pending.set(id, set); }
+    set.add(pendingToken(target));
+  }
+  function clearPending(target) {
+    const id = target.kind === 'text' ? target.node : target.el;
+    const set = pending.get(id);
+    if (!set) return;
+    set.delete(pendingToken(target));
+    if (!set.size) pending.delete(id);
+  }
+  function enqueue(target) {
+    if (lang !== 'en') return;
+    if (isPending(target) || target._queued) return;
+    target._queued = true;
+    if (manual.has(target.core)) {
+      applyTarget(target, manual.get(target.core));
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(cache, target.core)) {
+      applyTarget(target, cache[target.core]);
+      return;
+    }
+    markPending(target);
+    queue.push(target);
+    schedule();
+  }
+  function applyTarget(target, translated) {
+    if (lang !== 'en' || !translated) return;
+    if (target.kind === 'text') {
+      if (!textOriginals.has(target.node)) return;
+      const parts = splitWhitespace(target.original);
+      target.node.nodeValue = parts.lead + translated + parts.tail;
+    } else {
+      const originals = attrOriginals.get(target.el);
+      if (originals && originals[target.name] === target.original) target.el.setAttribute(target.name, translated);
+    }
+    translatedCount++;
+  }
+  function scanRoot(root) {
+    if (!root) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach(addText);
+    if (root.querySelectorAll) {
+      root.querySelectorAll('*').forEach(el => {
+        addAttributes(el);
+        if (el.shadowRoot) observeRoot(el.shadowRoot);
+        if (el.tagName === 'TEMPLATE' && el.content) scanRoot(el.content);
+      });
+    }
+    if (root.nodeType === 9 || root.nodeType === 11 || root === document.body) observeRoot(root);
+  }
+  function observeRoot(root) {
+    if (!root || observers.has(root)) return;
+    const mo = new MutationObserver(records => {
+      if (lang !== 'en') return;
+      for (const rec of records) {
+        rec.addedNodes.forEach(n => {
+          if (n.nodeType === 3) addText(n);
+          else if (n.nodeType === 1) {
+            addAttributes(n);
+            scanRoot(n);
+          }
+        });
+      }
+    });
+    mo.observe(root, { childList: true, subtree: true });
+    observers.add(root);
+  }
+  function collectAll() {
+    scanRoot(document.body);
+    document.querySelectorAll('template').forEach(t => scanRoot(t.content));
+    document.querySelectorAll('*').forEach(el => { if (el.shadowRoot) scanRoot(el.shadowRoot); });
+  }
+  function schedule() {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(() => { scheduled = false; pump(); }, 30);
+  }
+  function makeBatches() {
+    const batches = [];
+    let batch = [], size = 0;
+    while (queue.length) {
+      const t = queue.shift();
+      const add = t.core.length + 40;
+      if (batch.length && size + add > MAX_BATCH) { batches.push(batch); batch = []; size = 0; }
+      batch.push(t); size += add;
+    }
+    if (batch.length) batches.push(batch);
+    return batches;
+  }
+  let batches = [];
+  async function pump() {
+    if (!batches.length) batches = makeBatches();
+    while (active < CONCURRENCY && batches.length) {
+      const batch = batches.shift();
+      active++;
+      translateBatch(batch).finally(() => {
+        active--;
+        if (batches.length || queue.length) schedule();
+        else if (active === 0 && lang === 'en') {
+          persistCache();
+          setStatus(failedCount
+            ? `English translation finished with ${failedCount} item(s) unavailable. Untranslated text remains in Vietnamese. Translations are automatic and may contain errors.`
+            : `English translation applied to ${translatedCount.toLocaleString()} text item(s). Automatic translations may contain legal or medical terminology errors. Original links and source URLs are unchanged.`, true);
+        }
+      });
+    }
+  }
+  async function requestTranslation(text) {
+    const url = new URL(ENDPOINT);
+    url.searchParams.set('client', 'gtx');
+    url.searchParams.set('sl', 'vi');
+    url.searchParams.set('tl', 'en');
+    url.searchParams.set('dt', 't');
+    url.searchParams.set('q', text);
+    const response = await fetch(url.toString(), { method: 'GET', mode: 'cors', credentials: 'omit' });
+    if (!response.ok) throw new Error('Translation service HTTP ' + response.status);
+    const data = await response.json();
+    if (!Array.isArray(data) || !Array.isArray(data[0])) throw new Error('Unexpected translation response');
+    return data[0].map(part => part && part[0] || '').join('');
+  }
+  async function translateBatch(batch) {
+    if (lang !== 'en') { batch.forEach(t => clearPending(t)); return; }
+    const marker = i => SEP + String(i).padStart(4, '0') + SUF;
+    let source = batch.map((t, i) => marker(i) + t.core).join('');
+    try {
+      let translated = await requestTranslation(source);
+      const pieces = [];
+      let ok = true;
+      for (let i = 0; i < batch.length; i++) {
+        const start = translated.indexOf(marker(i));
+        const end = i + 1 < batch.length ? translated.indexOf(marker(i + 1), start + marker(i).length) : translated.length;
+        if (start < 0 || end < 0) { ok = false; break; }
+        pieces.push(translated.slice(start + marker(i).length, end).trim());
+      }
+      if (!ok || pieces.some(x => !x)) {
+        // Safer fallback: translate each segment separately rather than misalign text.
+        for (const t of batch) {
+          try {
+            const value = await requestTranslation(t.core);
+            cache[t.core] = value;
+            applyTarget(t, value);
+          } catch (_) { failedCount++; }
+          clearPending(t);
+        }
+      } else {
+        batch.forEach((t, i) => {
+          cache[t.core] = pieces[i];
+          applyTarget(t, pieces[i]);
+          clearPending(t);
+        });
+      }
+    } catch (err) {
+      failedCount += batch.length;
+      batch.forEach(t => clearPending(t));
+      setStatus('Could not reach the translation service. Check your internet connection and reopen this file using a browser. Text that could not be translated remains in Vietnamese.', true);
+    }
+    persistCache();
+  }
+  function restoreVietnamese() {
+    for (const [node, original] of textOriginals) {
+      if (node && node.nodeValue !== original) node.nodeValue = original;
+    }
+    for (const [el, originals] of attrOriginals) {
+      if (!el) continue;
+      for (const [name, value] of Object.entries(originals)) el.setAttribute(name, value);
+    }
+    pending.clear();
+    queue.length = 0;
+    batches = [];
+    setStatus('', false);
+  }
+  function updateButtons() {
+    $('lang-vi')?.setAttribute('aria-pressed', String(lang === 'vi'));
+    $('lang-en')?.setAttribute('aria-pressed', String(lang === 'en'));
+    document.documentElement.lang = lang;
+    document.title = lang === 'en' ? 'Nursing Law Learning Resource' : 'Học liệu pháp luật điều dưỡng';
+  }
+  function setLanguage(next) {
+    lang = next === 'en' ? 'en' : 'vi';
+    try { localStorage.setItem(LANG_KEY, lang); } catch (_) {}
+    updateButtons();
+    if (lang === 'vi') {
+      restoreVietnamese();
+      return;
+    }
+    translatedCount = 0;
+    failedCount = 0;
+    setStatus('Translating visible and newly opened content into English… The first translation may take a little time. Original legal references and links are preserved.', true);
+    collectAll();
+    schedule();
+  }
+  $('lang-vi')?.addEventListener('click', () => setLanguage('vi'));
+  $('lang-en')?.addEventListener('click', () => setLanguage('en'));
+
+  // The built-in mind-map index is Vietnamese. Translate English search terms
+  // back to Vietnamese before replaying the existing input event; the visible
+  // query is restored immediately after the app has processed it.
+  const mindMapSearch = $('q');
+  let replayingSearch = false;
+  let searchSequence = 0;
+  mindMapSearch?.addEventListener('input', async () => {
+    if (lang !== 'en' || replayingSearch || !mindMapSearch.value.trim()) return;
+    const visibleQuery = mindMapSearch.value;
+    const seq = ++searchSequence;
+    try {
+      const url = new URL(ENDPOINT);
+      url.searchParams.set('client', 'gtx');
+      url.searchParams.set('sl', 'en');
+      url.searchParams.set('tl', 'vi');
+      url.searchParams.set('dt', 't');
+      url.searchParams.set('q', visibleQuery);
+      const response = await fetch(url.toString(), { mode: 'cors', credentials: 'omit' });
+      if (!response.ok) return;
+      const data = await response.json();
+      const vietnameseQuery = Array.isArray(data?.[0]) ? data[0].map(x => x?.[0] || '').join('') : '';
+      if (!vietnameseQuery || seq !== searchSequence || lang !== 'en') return;
+      replayingSearch = true;
+      mindMapSearch.value = vietnameseQuery;
+      mindMapSearch.dispatchEvent(new Event('input', { bubbles: true }));
+      mindMapSearch.value = visibleQuery;
+      replayingSearch = false;
+    } catch (_) { /* Keep the original search behavior if reverse translation fails. */ }
+  });
+
+  // Also observe shadow roots created after this script starts.
+  const originalAttachShadow = Element.prototype.attachShadow;
+  if (!Element.prototype.__nursingLawAttachPatched) {
+    Element.prototype.attachShadow = function(init) {
+      const root = originalAttachShadow.call(this, init);
+      if (lang === 'en') { scanRoot(root); }
+      else observeRoot(root);
+      return root;
+    };
+    Element.prototype.__nursingLawAttachPatched = true;
+  }
+
+  lang = (() => { try { return localStorage.getItem(LANG_KEY) === 'en' ? 'en' : 'vi'; } catch (_) { return 'vi'; } })();
+  updateButtons();
+  if (lang === 'en') setLanguage('en');
+  else collectAll();
+})();
+
+</script>
 
 </body></html>
